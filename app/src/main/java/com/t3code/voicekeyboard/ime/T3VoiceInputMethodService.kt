@@ -3,9 +3,11 @@ package com.t3code.voicekeyboard.ime
 import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
@@ -22,11 +24,13 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.t3code.voicekeyboard.R
@@ -39,8 +43,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Standalone Android Voice Input Method (IME) backed by a T3Code server and extensible
- * post-processing pipeline (T3 LLM + external hooks such as Handy + local rules).
+ * Standalone Android Voice Input Method (IME) styled after Classic Google Voice Typing:
+ * - Native Dark/Light palette with Material You accent tint on Android 12+
+ * - Clean borderless top strip (status/live preview + undo/cancel/settings)
+ * - Spacious center stage: Backspace | Centered Mic FAB with concentric voice halo | Enter/Send
+ * - Clean bottom punctuation & space bar with proper nav-bar insets
  */
 class T3VoiceInputMethodService : InputMethodService() {
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -52,27 +59,26 @@ class T3VoiceInputMethodService : InputMethodService() {
     private var currentTargetPackage: String = ""
 
     // Views
-    private var rootLayout: LinearLayout? = null
-    private var serverPillText: TextView? = null
-    private var serverStatusDot: View? = null
-    private var pipelineBadgeText: TextView? = null
-    private var statusPreviewText: TextView? = null
-    private var actionChipButton: TextView? = null
-    private var waveformView: WaveformView? = null
-    private var leftSecondaryButton: ImageButton? = null
+    private var statusText: TextView? = null
+    private var actionChip: TextView? = null
+    private var undoOrCancelBtn: ImageButton? = null
+    private var voiceHaloView: VoiceHaloView? = null
     private var micButton: ImageButton? = null
     private var micSpinner: ProgressBar? = null
-    private var rightSecondaryButton: ImageButton? = null
-    private var enterKeyButton: ImageButton? = null
+    private var enterButton: ImageButton? = null
 
-    // Theme colors
+    // Theme colors (Google Voice native Dark / Light + Android 12+ Dynamic Color accent)
     private var surfaceBg = 0
     private var keyBg = 0
-    private var keyPressedBg = 0
+    private var sideKeyBg = 0
+    private var micIdleBg = 0
+    private var micIdleIcon = 0
+    private var micActiveBg = 0
+    private var micActiveIcon = 0
     private var primaryText = 0
     private var secondaryText = 0
-    private var accentColor = 0
-    private var recordingRed = 0xFFEF4444.toInt()
+    private var rippleColor = 0
+    private var errorColor = 0
 
     // Hold-to-talk vs tap-to-toggle tracking
     private var micDownTimeMs: Long = 0L
@@ -115,17 +121,19 @@ class T3VoiceInputMethodService : InputMethodService() {
     override fun onCreateInputView(): View {
         resolveColors()
         val root = buildKeyboardView()
-        rootLayout = root
 
         val app = application as T3VoiceApplication
         uiScope.launch {
             controller.state.collect { state -> renderState(state) }
         }
         uiScope.launch {
-            app.settingsStore.settings.collect { renderServerHeader() }
+            app.settingsStore.settings.collect {
+                if (controller.state.value is VoiceKeyboardState.Idle) {
+                    renderState(controller.state.value)
+                }
+            }
         }
 
-        renderServerHeader()
         renderState(controller.state.value)
         return root
     }
@@ -135,7 +143,6 @@ class T3VoiceInputMethodService : InputMethodService() {
         currentTargetPackage = info?.packageName.orEmpty()
         currentImeAction = (info?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
         updateEnterKeyDescription()
-        renderServerHeader()
 
         controller.prewarmActiveServer()
 
@@ -164,258 +171,163 @@ class T3VoiceInputMethodService : InputMethodService() {
     private fun resolveColors() {
         val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
+
         if (isDark) {
-            surfaceBg = 0xFF0F172A.toInt()
-            keyBg = 0xFF1E293B.toInt()
-            keyPressedBg = 0xFF334155.toInt()
-            primaryText = 0xFFF8FAFC.toInt()
-            secondaryText = 0xFF94A3B8.toInt()
-            accentColor = 0xFF38BDF8.toInt()
+            surfaceBg = 0xFF202124.toInt()
+            keyBg = 0xFF303134.toInt()
+            sideKeyBg = 0xFF303134.toInt()
+            micIdleBg = 0xFF3C4043.toInt()
+            micIdleIcon = 0xFFE8EAED.toInt()
+            micActiveBg = dynamicAccentOr(0xFF8AB4F8.toInt(), dark = true)
+            micActiveIcon = 0xFF202124.toInt()
+            primaryText = 0xFFE8EAED.toInt()
+            secondaryText = 0xFF9AA0A6.toInt()
+            rippleColor = 0x33FFFFFF
+            errorColor = 0xFFF28B82.toInt()
         } else {
-            surfaceBg = 0xFFF1F5F9.toInt()
+            surfaceBg = 0xFFF1F3F4.toInt()
             keyBg = 0xFFFFFFFF.toInt()
-            keyPressedBg = 0xFFE2E8F0.toInt()
-            primaryText = 0xFF0F172A.toInt()
-            secondaryText = 0xFF475569.toInt()
-            accentColor = 0xFF0284C7.toInt()
+            sideKeyBg = 0xFFE4E7EB.toInt()
+            micIdleBg = 0xFFFFFFFF.toInt()
+            micIdleIcon = dynamicAccentOr(0xFF1A73E8.toInt(), dark = false)
+            micActiveBg = dynamicAccentOr(0xFF1A73E8.toInt(), dark = false)
+            micActiveIcon = 0xFFFFFFFF.toInt()
+            primaryText = 0xFF202124.toInt()
+            secondaryText = 0xFF5F6368.toInt()
+            rippleColor = 0x22000000
+            errorColor = 0xFFD93025.toInt()
         }
     }
 
+    private fun dynamicAccentOr(fallback: Int, dark: Boolean): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return fallback
+        return runCatching {
+            val resId = if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600
+            ContextCompat.getColor(this, resId)
+        }.getOrDefault(fallback)
+    }
+
     private fun buildKeyboardView(): LinearLayout {
-        val basePadH = dp(12)
-        val basePadTop = dp(10)
-        val basePadBottom = dp(14)
+        val padH = dp(12)
+        val padTop = dp(8)
+        val padBottom = dp(12)
+
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(surfaceBg)
-            setPadding(basePadH, basePadTop, basePadH, basePadBottom)
+            setPadding(padH, padTop, padH, padBottom)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
         }
-        // Keep keyboard controls clear of Android's bottom navigation bar and IME switcher area
+
+        // Lift IME cleanly above Android's navigation bar / system switcher bar
         ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
             val navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-            view.setPadding(basePadH, basePadTop, basePadH, basePadBottom + navBottom)
+            view.setPadding(padH, padTop, padH, padBottom + navBottom)
             insets
         }
 
-        // 1. Header bar: Server status pill + Pipeline badge + Settings icon
-        val headerRow = LinearLayout(this).apply {
+        // 1. Clean Top Strip: subtle status/preview text on left, borderless icons on right
+        val topStrip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(38),
+            )
+            setPadding(dp(4), 0, 0, 0)
+        }
+
+        val status = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextColor(secondaryText)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.START
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        statusText = status
+        topStrip.addView(status, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        val chip = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextColor(micActiveBg)
+            background = rippleRounded(0x00000000, dp(16).toFloat())
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            visibility = View.GONE
+        }
+        actionChip = chip
+        topStrip.addView(chip, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { marginEnd = dp(4) })
+
+        val secondaryTopBtn = makeBorderlessIconButton(R.drawable.ic_close, "Cancel").apply {
+            visibility = View.GONE
+            setOnClickListener { handleTopSecondaryClick() }
+        }
+        undoOrCancelBtn = secondaryTopBtn
+        topStrip.addView(secondaryTopBtn, LinearLayout.LayoutParams(dp(38), dp(38)))
+
+        val settingsBtn = makeBorderlessIconButton(R.drawable.ic_settings, "Settings").apply {
+            setOnClickListener {
+                haptic(it)
+                openCompanionSettings()
+            }
+        }
+        topStrip.addView(settingsBtn, LinearLayout.LayoutParams(dp(38), dp(38)))
+        container.addView(topStrip)
+
+        // 2. Center Voice Stage: [ Backspace ]   (( Mic FAB ))   [ Enter / Send ]
+        val stage = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(120),
             )
         }
 
-        val serverPill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = roundedDrawable(keyBg, dp(16).toFloat())
-            setPadding(dp(10), dp(6), dp(12), dp(6))
-            isClickable = true
-            setOnClickListener { cycleOrOpenServerSettings() }
+        val halo = VoiceHaloView(this).apply {
+            haloBaseColor = micActiveBg
+            layoutParams = FrameLayout.LayoutParams(dp(116), dp(116), Gravity.CENTER)
         }
-
-        val dot = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
-                marginEnd = dp(8)
-            }
-            background = circleDrawable(0xFF22C55E.toInt())
-        }
-        serverStatusDot = dot
-
-        val serverText = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            setTextColor(primaryText)
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        serverPillText = serverText
-
-        serverPill.addView(dot)
-        serverPill.addView(serverText)
-
-        val pillParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginEnd = dp(8)
-        }
-        headerRow.addView(serverPill, pillParams)
-
-        val hookBadge = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTextColor(accentColor)
-            background = roundedDrawable(keyBg, dp(12).toFloat())
-            setPadding(dp(8), dp(5), dp(8), dp(5))
-            visibility = View.GONE
-            setOnClickListener { openCompanionSettings() }
-        }
-        pipelineBadgeText = hookBadge
-        headerRow.addView(
-            hookBadge,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { marginEnd = dp(6) },
-        )
-
-        val settingsBtn = makeIconKey(R.drawable.ic_settings, "Settings", dp(40)) {
-            haptic(it)
-            openCompanionSettings()
-        }
-        headerRow.addView(
-            settingsBtn,
-            LinearLayout.LayoutParams(dp(40), dp(40)),
-        )
-        container.addView(headerRow)
-
-        // 2. Status / Live Transcript Preview Row
-        val previewRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                topMargin = dp(8)
-                bottomMargin = dp(6)
-            }
-            minimumHeight = dp(38)
-        }
-
-        val previewText = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextColor(secondaryText)
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.START
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(8), dp(2))
-        }
-        statusPreviewText = previewText
-        previewRow.addView(
-            previewText,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-        )
-
-        val actionChip = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            setTextColor(0xFFFFFFFF.toInt())
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            background = roundedDrawable(accentColor, dp(14).toFloat())
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            visibility = View.GONE
-        }
-        actionChipButton = actionChip
-        previewRow.addView(actionChip)
-        container.addView(previewRow)
-
-        // 3. Waveform visualizer strip
-        val waveform = WaveformView(this).apply {
-            idleColor = if (secondaryText == 0xFF94A3B8.toInt()) 0xFF334155.toInt() else 0xFFCBD5E1.toInt()
-            activeColor = recordingRed
-            processingColor = accentColor
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(36),
-            ).apply {
-                bottomMargin = dp(10)
-            }
-        }
-        waveformView = waveform
-        container.addView(waveform)
-
-        // 4. Center Hero Voice Control Row (Cancel/Undo | Big Mic Button | Done/Retry)
-        val heroRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                bottomMargin = dp(12)
-            }
-        }
-
-        val leftBtn = makeCircleIconButton(R.drawable.ic_undo, "Undo", dp(48), keyBg, primaryText).apply {
-            visibility = View.INVISIBLE
-            setOnClickListener { handleLeftSecondaryClick() }
-        }
-        leftSecondaryButton = leftBtn
-        heroRow.addView(
-            leftBtn,
-            LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(24) },
-        )
-
-        // Mic button container (overlaps spinner when processing)
-        val micContainer = android.widget.FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(74), dp(74))
-        }
+        voiceHaloView = halo
+        stage.addView(halo)
 
         val micBtn = ImageButton(this).apply {
             setImageResource(R.drawable.ic_mic)
-            setColorFilter(0xFFFFFFFF.toInt())
+            setColorFilter(micIdleIcon)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            background = circleDrawable(accentColor)
+            background = rippleCircle(micIdleBg)
             contentDescription = "Dictate"
+            elevation = dp(2).toFloat()
             setPadding(dp(18), dp(18), dp(18), dp(18))
-            layoutParams = android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-            )
+            layoutParams = FrameLayout.LayoutParams(dp(68), dp(68), Gravity.CENTER)
             setOnTouchListener { view, event -> handleMicTouch(view, event) }
         }
         micButton = micBtn
+        stage.addView(micBtn)
 
         val spinner = ProgressBar(this).apply {
             isIndeterminate = true
             visibility = View.GONE
-            layoutParams = android.widget.FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER)
+            indeterminateTintList = ColorStateList.valueOf(micActiveBg)
+            layoutParams = FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER)
         }
         micSpinner = spinner
+        stage.addView(spinner)
 
-        micContainer.addView(micBtn)
-        micContainer.addView(spinner)
-        heroRow.addView(micContainer)
-
-        val rightBtn = makeCircleIconButton(R.drawable.ic_retry, "Retry", dp(48), keyBg, primaryText).apply {
-            visibility = View.INVISIBLE
-            setOnClickListener { handleRightSecondaryClick() }
-        }
-        rightSecondaryButton = rightBtn
-        heroRow.addView(
-            rightBtn,
-            LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(24) },
-        )
-        container.addView(heroRow)
-
-        // 5. Bottom Utility Key Row:
-        //    - No redundant bottom-left globe icon (Android already renders the system IME switcher)
-        //    - Enter & Backspace positioned on the left, with right-side clearance so Android's
-        //      bottom-right floating globe overlay never obstructs Enter or Delete!
-        val keyRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(46),
-            )
-            setPadding(0, 0, dp(48), 0)
-        }
-
-        val enterBtn = makeIconKey(R.drawable.ic_return, "Enter", dp(44)) {
-            haptic(it)
-            performEnterAction()
-        }.apply {
-            background = roundedDrawable(accentColor, dp(10).toFloat())
-            setColorFilter(0xFFFFFFFF.toInt())
-        }
-        enterKeyButton = enterBtn
-        keyRow.addView(enterBtn, keyParams(weight = 0f, widthDp = 52, endMarginDp = 6))
-
-        val backspaceBtn = makeIconKey(R.drawable.ic_backspace, "Backspace", dp(44)) { }.apply {
+        // Backspace on left of mic (cleanly away from bottom-right corner)
+        val backspaceBtn = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_backspace)
+            setColorFilter(primaryText)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            background = rippleCircle(sideKeyBg)
+            contentDescription = "Backspace"
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER_VERTICAL or Gravity.START).apply {
+                marginStart = dp(20)
+            }
             setOnTouchListener { v, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
@@ -423,39 +335,85 @@ class T3VoiceInputMethodService : InputMethodService() {
                         performBackspace()
                         handler.removeCallbacks(backspaceRepeat)
                         handler.postDelayed(backspaceRepeat, 380L)
-                        v.background = roundedDrawable(keyPressedBg, dp(10).toFloat())
                         true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         handler.removeCallbacks(backspaceRepeat)
-                        v.background = roundedDrawable(keyBg, dp(10).toFloat())
                         true
                     }
                     else -> false
                 }
             }
         }
-        keyRow.addView(backspaceBtn, keyParams(weight = 0f, widthDp = 50, endMarginDp = 6))
+        stage.addView(backspaceBtn)
 
-        val commaBtn = makeTextKey(",") {
+        // Enter / Send on right of mic (elevated in center stage, never blocked by bottom-right system globe)
+        val enterBtn = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_return)
+            setColorFilter(primaryText)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            background = rippleCircle(sideKeyBg)
+            contentDescription = "Enter"
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER_VERTICAL or Gravity.END).apply {
+                marginEnd = dp(20)
+            }
+            setOnClickListener {
+                haptic(it)
+                performEnterAction()
+            }
+        }
+        enterButton = enterBtn
+        stage.addView(enterBtn)
+
+        container.addView(stage)
+
+        // 3. Clean Bottom Punctuation & Space Strip: [ , ] [ space ] [ . ]
+        val bottomRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(44),
+            ).apply {
+                topMargin = dp(4)
+            }
+            // Extra right breathing room so bottom-right floating globe never crowds "."
+            setPadding(dp(4), 0, dp(36), 0)
+        }
+
+        val commaKey = makeNativeKey(",") {
             haptic(it)
             commitLiteral(", ")
         }
-        keyRow.addView(commaBtn, keyParams(weight = 0f, widthDp = 40, endMarginDp = 6))
+        bottomRow.addView(
+            commaKey,
+            LinearLayout.LayoutParams(dp(44), LinearLayout.LayoutParams.MATCH_PARENT).apply {
+                marginEnd = dp(8)
+            },
+        )
 
-        val spaceBtn = makeTextKey("space") {
+        val spaceKey = makeNativeKey("space", isSpace = true) {
             haptic(it)
             commitLiteral(" ")
         }
-        keyRow.addView(spaceBtn, keyParams(weight = 1f, widthDp = 0, endMarginDp = 6))
+        bottomRow.addView(
+            spaceKey,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                marginEnd = dp(8)
+            },
+        )
 
-        val periodBtn = makeTextKey(".") {
+        val periodKey = makeNativeKey(".") {
             haptic(it)
             commitLiteral(". ")
         }
-        keyRow.addView(periodBtn, keyParams(weight = 0f, widthDp = 40, endMarginDp = 0))
+        bottomRow.addView(
+            periodKey,
+            LinearLayout.LayoutParams(dp(44), LinearLayout.LayoutParams.MATCH_PARENT),
+        )
 
-        container.addView(keyRow)
+        container.addView(bottomRow)
         return container
     }
 
@@ -466,7 +424,7 @@ class T3VoiceInputMethodService : InputMethodService() {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 haptic(view)
-                view.animate().scaleX(0.92f).scaleY(0.92f).setDuration(80).start()
+                view.animate().scaleX(0.93f).scaleY(0.93f).setDuration(80).start()
                 micDownTimeMs = SystemClock.elapsedRealtime()
                 if (currentState is VoiceKeyboardState.Recording) {
                     micStartedByDown = false
@@ -480,8 +438,6 @@ class T3VoiceInputMethodService : InputMethodService() {
             MotionEvent.ACTION_UP -> {
                 view.animate().scaleX(1f).scaleY(1f).setDuration(80).start()
                 val heldMs = SystemClock.elapsedRealtime() - micDownTimeMs
-                // Hold-to-talk: if held >= 450 ms, releasing stops and transcribes immediately.
-                // Quick tap (< 450 ms): stays recording until tapped again!
                 if (micStartedByDown && heldMs >= 450L && controller.state.value is VoiceKeyboardState.Recording) {
                     haptic(view)
                     controller.stopAndTranscribe()
@@ -496,15 +452,15 @@ class T3VoiceInputMethodService : InputMethodService() {
         return false
     }
 
-    private fun handleLeftSecondaryClick() {
+    private fun handleTopSecondaryClick() {
         when (controller.state.value) {
             is VoiceKeyboardState.Recording, is VoiceKeyboardState.Processing -> {
-                leftSecondaryButton?.let { haptic(it) }
+                undoOrCancelBtn?.let { haptic(it) }
                 controller.cancelRecordingOrProcessing()
             }
             else -> {
                 if (lastCommittedLength > 0) {
-                    leftSecondaryButton?.let { haptic(it) }
+                    undoOrCancelBtn?.let { haptic(it) }
                     currentInputConnection?.deleteSurroundingText(lastCommittedLength, 0)
                     lastCommittedLength = 0
                     renderState(controller.state.value)
@@ -513,157 +469,114 @@ class T3VoiceInputMethodService : InputMethodService() {
         }
     }
 
-    private fun handleRightSecondaryClick() {
-        when (val st = controller.state.value) {
-            is VoiceKeyboardState.Error -> {
-                if (st.canRetry) {
-                    rightSecondaryButton?.let { haptic(it) }
-                    controller.retryLastRecording()
-                }
-            }
-            else -> Unit
-        }
-    }
-
-    private fun renderServerHeader() {
-        val app = application as T3VoiceApplication
-        val settings = app.settingsStore.current()
-        val server = settings.activeServer
-
-        if (server == null) {
-            serverStatusDot?.background = circleDrawable(0xFFF59E0B.toInt())
-            serverPillText?.text = "Tap to connect a T3Code server"
-        } else {
-            serverStatusDot?.background = circleDrawable(0xFF22C55E.toInt())
-            val modelSuffix = controller.cachedModelName(server.id)?.let { " · $it" }
-                ?: if (settings.engine.toCloudProvider() != null) " · ${settings.engine.toCloudProvider()!!.displayName}" else ""
-            serverPillText?.text = "${server.label}$modelSuffix"
-        }
-
-        val hookCount = settings.postProcessHooks.count { it.enabled && it.url.isNotBlank() }
-        val localCount = settings.localTextRules.count { it.enabled && it.pattern.isNotEmpty() } +
-            if (settings.lowercaseSentenceStarts) 1 else 0
-        val totalPost = hookCount + localCount + if (settings.enablePostProcessing) 1 else 0
-
-        if (totalPost > 0) {
-            pipelineBadgeText?.visibility = View.VISIBLE
-            pipelineBadgeText?.text = when {
-                hookCount > 0 -> "+$hookCount hook${if (hookCount == 1) "" else "s"}"
-                settings.enablePostProcessing -> "+LLM"
-                else -> "+$localCount rule${if (localCount == 1) "" else "s"}"
-            }
-        } else {
-            pipelineBadgeText?.visibility = View.GONE
-        }
-    }
-
     private fun renderState(state: VoiceKeyboardState) {
+        val app = application as T3VoiceApplication
+        val hasServer = app.settingsStore.current().activeServer != null
+
         when (state) {
             is VoiceKeyboardState.Idle -> {
-                waveformView?.setIdle()
+                voiceHaloView?.setIdle()
                 micSpinner?.visibility = View.GONE
                 micButton?.setImageResource(R.drawable.ic_mic)
-                micButton?.background = circleDrawable(accentColor)
+                micButton?.setColorFilter(micIdleIcon)
+                micButton?.background = rippleCircle(micIdleBg)
                 micButton?.isEnabled = true
 
-                statusPreviewText?.setTextColor(secondaryText)
-                statusPreviewText?.text = state.lastWarning ?: state.statusHint
-                actionChipButton?.visibility = View.GONE
+                statusText?.setTextColor(secondaryText)
+                statusText?.text = when {
+                    state.lastWarning != null -> state.lastWarning
+                    !hasServer -> "Connect a T3Code server in Settings"
+                    else -> "Tap to speak"
+                }
+
+                if (!hasServer) {
+                    actionChip?.text = "Connect"
+                    actionChip?.visibility = View.VISIBLE
+                    actionChip?.setOnClickListener { openCompanionSettings() }
+                } else {
+                    actionChip?.visibility = View.GONE
+                }
 
                 if (lastCommittedLength > 0) {
-                    leftSecondaryButton?.setImageResource(R.drawable.ic_undo)
-                    leftSecondaryButton?.contentDescription = "Undo last dictation"
-                    leftSecondaryButton?.visibility = View.VISIBLE
+                    undoOrCancelBtn?.setImageResource(R.drawable.ic_undo)
+                    undoOrCancelBtn?.contentDescription = "Undo"
+                    undoOrCancelBtn?.visibility = View.VISIBLE
                 } else {
-                    leftSecondaryButton?.visibility = View.INVISIBLE
+                    undoOrCancelBtn?.visibility = View.GONE
                 }
-                rightSecondaryButton?.visibility = View.INVISIBLE
             }
 
             is VoiceKeyboardState.Recording -> {
-                waveformView?.pushMeteringDb(state.meteringDb)
+                voiceHaloView?.pushMeteringDb(state.meteringDb)
                 micSpinner?.visibility = View.GONE
-                micButton?.setImageResource(R.drawable.ic_stop)
-                micButton?.background = circleDrawable(recordingRed)
+                micButton?.setImageResource(R.drawable.ic_mic)
+                micButton?.setColorFilter(micActiveIcon)
+                micButton?.background = rippleCircle(micActiveBg)
                 micButton?.isEnabled = true
 
                 val sec = state.durationMs / 1000L
                 val timer = String.format("%d:%02d", sec / 60, sec % 60)
                 val preview = state.previewText
-                statusPreviewText?.setTextColor(primaryText)
-                statusPreviewText?.text = if (preview.isNotBlank()) {
-                    preview
-                } else if (state.isStreaming) {
-                    "Listening (live) · $timer"
-                } else {
-                    "Listening · $timer"
-                }
-                actionChipButton?.visibility = View.GONE
+                statusText?.setTextColor(primaryText)
+                statusText?.text = if (preview.isNotBlank()) preview else "Listening… $timer"
 
-                leftSecondaryButton?.setImageResource(R.drawable.ic_close)
-                leftSecondaryButton?.contentDescription = "Cancel recording"
-                leftSecondaryButton?.visibility = View.VISIBLE
-                rightSecondaryButton?.visibility = View.INVISIBLE
+                actionChip?.visibility = View.GONE
+                undoOrCancelBtn?.setImageResource(R.drawable.ic_close)
+                undoOrCancelBtn?.contentDescription = "Cancel"
+                undoOrCancelBtn?.visibility = View.VISIBLE
             }
 
             is VoiceKeyboardState.Processing -> {
-                waveformView?.setProcessing()
+                voiceHaloView?.setProcessing()
                 micButton?.setImageDrawable(null)
-                micButton?.background = circleDrawable(keyBg)
+                micButton?.background = rippleCircle(micIdleBg)
                 micButton?.isEnabled = false
                 micSpinner?.visibility = View.VISIBLE
 
-                statusPreviewText?.setTextColor(accentColor)
-                statusPreviewText?.text = if (state.partialPreview.isNotBlank()) {
+                statusText?.setTextColor(primaryText)
+                statusText?.text = if (state.partialPreview.isNotBlank()) {
                     "${state.stage} ${state.partialPreview}"
                 } else {
                     state.stage
                 }
-                actionChipButton?.visibility = View.GONE
 
-                leftSecondaryButton?.setImageResource(R.drawable.ic_close)
-                leftSecondaryButton?.contentDescription = "Cancel"
-                leftSecondaryButton?.visibility = View.VISIBLE
-                rightSecondaryButton?.visibility = View.INVISIBLE
+                actionChip?.visibility = View.GONE
+                undoOrCancelBtn?.setImageResource(R.drawable.ic_close)
+                undoOrCancelBtn?.contentDescription = "Cancel"
+                undoOrCancelBtn?.visibility = View.VISIBLE
             }
 
             is VoiceKeyboardState.Error -> {
-                waveformView?.setIdle()
+                voiceHaloView?.setIdle()
                 micSpinner?.visibility = View.GONE
                 micButton?.setImageResource(R.drawable.ic_mic)
-                micButton?.background = circleDrawable(accentColor)
+                micButton?.setColorFilter(micIdleIcon)
+                micButton?.background = rippleCircle(micIdleBg)
                 micButton?.isEnabled = true
 
-                statusPreviewText?.setTextColor(recordingRed)
-                statusPreviewText?.text = state.message
+                statusText?.setTextColor(errorColor)
+                statusText?.text = state.message
+                undoOrCancelBtn?.visibility = View.GONE
 
                 when {
                     state.needsMicPermission -> {
-                        actionChipButton?.text = "Grant Mic"
-                        actionChipButton?.visibility = View.VISIBLE
-                        actionChipButton?.setOnClickListener { openCompanionSettings(requestMic = true) }
+                        actionChip?.text = "Allow mic"
+                        actionChip?.visibility = View.VISIBLE
+                        actionChip?.setOnClickListener { openCompanionSettings(requestMic = true) }
                     }
                     state.needsServerSetup -> {
-                        actionChipButton?.text = "Connect"
-                        actionChipButton?.visibility = View.VISIBLE
-                        actionChipButton?.setOnClickListener { openCompanionSettings() }
+                        actionChip?.text = "Connect"
+                        actionChip?.visibility = View.VISIBLE
+                        actionChip?.setOnClickListener { openCompanionSettings() }
                     }
                     state.canRetry -> {
-                        actionChipButton?.text = "Retry"
-                        actionChipButton?.visibility = View.VISIBLE
-                        actionChipButton?.setOnClickListener { controller.retryLastRecording() }
+                        actionChip?.text = "Retry"
+                        actionChip?.visibility = View.VISIBLE
+                        actionChip?.setOnClickListener { controller.retryLastRecording() }
                     }
                     else -> {
-                        actionChipButton?.visibility = View.GONE
+                        actionChip?.visibility = View.GONE
                     }
-                }
-
-                leftSecondaryButton?.visibility = View.INVISIBLE
-                if (state.canRetry) {
-                    rightSecondaryButton?.setImageResource(R.drawable.ic_retry)
-                    rightSecondaryButton?.visibility = View.VISIBLE
-                } else {
-                    rightSecondaryButton?.visibility = View.INVISIBLE
                 }
             }
         }
@@ -742,7 +655,7 @@ class T3VoiceInputMethodService : InputMethodService() {
     }
 
     private fun updateEnterKeyDescription() {
-        enterKeyButton?.contentDescription = when (currentImeAction) {
+        enterButton?.contentDescription = when (currentImeAction) {
             EditorInfo.IME_ACTION_SEND -> "Send"
             EditorInfo.IME_ACTION_SEARCH -> "Search"
             EditorInfo.IME_ACTION_GO -> "Go"
@@ -752,29 +665,12 @@ class T3VoiceInputMethodService : InputMethodService() {
         }
     }
 
-    private fun cycleOrOpenServerSettings() {
-        val app = application as T3VoiceApplication
-        val settings = app.settingsStore.current()
-        if (settings.servers.size > 1) {
-            val idx = settings.servers.indexOfFirst { it.id == settings.activeServerId }
-            val next = settings.servers[(idx + 1) % settings.servers.size]
-            app.settingsStore.selectServer(next.id)
-            controller.prewarmActiveServer()
-        } else {
-            openCompanionSettings()
-        }
-    }
-
     private fun switchToPreviousKeyboard() {
         val switched = runCatching { switchToPreviousInputMethod() }.getOrDefault(false)
         if (!switched) {
-            showKeyboardPicker()
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showInputMethodPicker()
         }
-    }
-
-    private fun showKeyboardPicker() {
-        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.showInputMethodPicker()
     }
 
     private fun openCompanionSettings(requestMic: Boolean = false) {
@@ -789,8 +685,6 @@ class T3VoiceInputMethodService : InputMethodService() {
             if (requestMic) putExtra(MainActivity.EXTRA_REQUEST_MIC, true)
         }
 
-        // Android 14+ restricts direct Service.startActivity(); use PendingIntent with
-        // explicit background-activity-start opt-in so tapping the cog works reliably on all ROMs.
         val launched = runCatching {
             val pi = PendingIntent.getActivity(
                 this,
@@ -823,74 +717,55 @@ class T3VoiceInputMethodService : InputMethodService() {
         }
     }
 
-    private fun makeIconKey(
-        iconRes: Int,
-        description: String,
-        sizePx: Int,
+    private fun makeBorderlessIconButton(iconRes: Int, description: String): ImageButton =
+        ImageButton(this).apply {
+            setImageResource(iconRes)
+            setColorFilter(secondaryText)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            background = rippleCircle(0x00000000)
+            contentDescription = description
+            setPadding(dp(9), dp(9), dp(9), dp(9))
+        }
+
+    private fun makeNativeKey(
+        label: String,
+        isSpace: Boolean = false,
         onClick: (View) -> Unit,
-    ): ImageButton = ImageButton(this).apply {
-        setImageResource(iconRes)
-        setColorFilter(primaryText)
-        scaleType = ImageView.ScaleType.CENTER_INSIDE
-        background = roundedDrawable(keyBg, dp(10).toFloat())
-        contentDescription = description
-        minimumWidth = sizePx
-        minimumHeight = sizePx
-        setPadding(dp(8), dp(8), dp(8), dp(8))
-        setOnClickListener(onClick)
-    }
-
-    private fun makeCircleIconButton(
-        iconRes: Int,
-        description: String,
-        sizePx: Int,
-        bgColor: Int,
-        tintColor: Int,
-    ): ImageButton = ImageButton(this).apply {
-        setImageResource(iconRes)
-        setColorFilter(tintColor)
-        scaleType = ImageView.ScaleType.CENTER_INSIDE
-        background = circleDrawable(bgColor)
-        contentDescription = description
-        minimumWidth = sizePx
-        minimumHeight = sizePx
-        setPadding(dp(12), dp(12), dp(12), dp(12))
-    }
-
-    private fun makeTextKey(label: String, onClick: (View) -> Unit): TextView = TextView(this).apply {
+    ): TextView = TextView(this).apply {
         text = label
-        setTextColor(primaryText)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (label.length == 1) 18f else 13f)
+        setTextColor(if (isSpace) secondaryText else primaryText)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isSpace) 13f else 18f)
         gravity = Gravity.CENTER
-        background = roundedDrawable(keyBg, dp(10).toFloat())
+        background = rippleRounded(keyBg, dp(8).toFloat())
         isClickable = true
         setOnClickListener(onClick)
     }
 
-    private fun keyParams(
-        weight: Float,
-        widthDp: Int,
-        endMarginDp: Int,
-    ): LinearLayout.LayoutParams = LinearLayout.LayoutParams(
-        if (weight > 0f) 0 else dp(widthDp),
-        LinearLayout.LayoutParams.MATCH_PARENT,
-        weight,
-    ).apply {
-        if (endMarginDp > 0) marginEnd = dp(endMarginDp)
-    }
-
-    private fun roundedDrawable(color: Int, cornerRadiusPx: Float): GradientDrawable =
-        GradientDrawable().apply {
+    private fun rippleRounded(fillColor: Int, cornerRadiusPx: Float): Drawable {
+        val content = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            setColor(color)
+            setColor(fillColor)
             cornerRadius = cornerRadiusPx
         }
-
-    private fun circleDrawable(color: Int): GradientDrawable =
-        GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(color)
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(0xFFFFFFFF.toInt())
+            cornerRadius = cornerRadiusPx
         }
+        return RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
+    }
+
+    private fun rippleCircle(fillColor: Int): Drawable {
+        val content = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(fillColor)
+        }
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0xFFFFFFFF.toInt())
+        }
+        return RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
+    }
 
     private fun dp(value: Int): Int =
         TypedValue.applyDimension(
