@@ -1,5 +1,6 @@
 package com.t3code.voicekeyboard.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -48,6 +49,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -97,42 +99,56 @@ fun T3VoiceAppScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("T3 Voice Keyboard", fontWeight = FontWeight.SemiBold)
-                        val sub = settings.activeServer?.let { "Backend: ${it.label}" }
-                            ?: "No T3Code server connected"
-                        Text(
-                            text = sub,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-            )
+            Column {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        titleContentColor = MaterialTheme.colorScheme.onBackground,
+                    ),
+                    title = {
+                        Column {
+                            Text("T3 Voice Keyboard", fontWeight = FontWeight.SemiBold)
+                            val sub = settings.activeServer?.let { "Backend: ${it.label}" }
+                                ?: "No T3Code server connected"
+                            Text(
+                                text = sub,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
         },
         bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.Dns, contentDescription = null) },
-                    label = { Text("Servers") },
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.AutoFixHigh, contentDescription = null) },
-                    label = { Text("Hooks") },
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                    label = { Text("Voice") },
-                )
+            Column {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    tonalElevation = 0.dp,
+                ) {
+                    NavigationBarItem(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        icon = { Icon(Icons.Default.Dns, contentDescription = null) },
+                        label = { Text("Servers") },
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        icon = { Icon(Icons.Default.AutoFixHigh, contentDescription = null) },
+                        label = { Text("Hooks") },
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                        label = { Text("Voice") },
+                    )
+                }
             }
         },
     ) { innerPadding ->
@@ -192,10 +208,7 @@ private fun ServersAndSetupTab(
     val scope = rememberCoroutineScope()
 
     // Setup Checklist + Live Dictation Sandbox
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    ) {
+    ZincCard(elevated = true) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Keyboard Setup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
 
@@ -244,7 +257,7 @@ private fun ServersAndSetupTab(
         var statusByServer by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
         var checkingServerId by remember { mutableStateOf<String?>(null) }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
+        ZincCard {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("T3Code Servers", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 settings.servers.forEachIndexed { idx, server ->
@@ -294,7 +307,7 @@ private fun ServersAndSetupTab(
         }
     }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    ZincCard {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -534,10 +547,7 @@ private fun PostProcessingTab(
     var showAddRuleDialog by remember { mutableStateOf(false) }
 
     // Pipeline Overview Card
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    ) {
+    ZincCard(elevated = true) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Post-Processing Pipeline", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text(
@@ -549,7 +559,7 @@ private fun PostProcessingTab(
     }
 
     // Stage 1: External HTTP Hooks (Handy / Custom Scripts)
-    Card(modifier = Modifier.fillMaxWidth()) {
+    ZincCard {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -620,7 +630,7 @@ private fun PostProcessingTab(
     }
 
     // Stage 2: T3Code Built-in LLM Post-Processing
-    Card(modifier = Modifier.fillMaxWidth()) {
+    ZincCard {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -664,7 +674,7 @@ private fun PostProcessingTab(
     }
 
     // Stage 3: On-Device Deterministic Rules
-    Card(modifier = Modifier.fillMaxWidth()) {
+    ZincCard {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -746,7 +756,7 @@ private fun PostProcessingTab(
     var testError by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    ZincCard {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Test Post-Processing Pipeline", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             OutlinedTextField(
@@ -990,7 +1000,7 @@ private fun VoiceAndKeyboardTab(
     settingsStore: SettingsStore,
 ) {
     // Engine selector
-    Card(modifier = Modifier.fillMaxWidth()) {
+    ZincCard {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Transcription Engine on Server", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             VoiceBackendEngine.entries.forEach { engine ->
@@ -1018,7 +1028,7 @@ private fun VoiceAndKeyboardTab(
     }
 
     // Recognition options
-    Card(modifier = Modifier.fillMaxWidth()) {
+    ZincCard {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Recognition Options", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
 
@@ -1073,7 +1083,7 @@ private fun VoiceAndKeyboardTab(
     // Custom vocabulary dictionary
     var newTerm by remember { mutableStateOf("") }
     var newAliases by remember { mutableStateOf("") }
-    Card(modifier = Modifier.fillMaxWidth()) {
+    ZincCard {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Custom Vocabulary", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text(
@@ -1140,7 +1150,7 @@ private fun VoiceAndKeyboardTab(
     }
 
     // Keyboard Behavior
-    Card(modifier = Modifier.fillMaxWidth()) {
+    ZincCard {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Keyboard Behavior", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             ToggleRow(
@@ -1168,6 +1178,26 @@ private fun VoiceAndKeyboardTab(
                 onCheckedChange = { on -> settingsStore.update { it.copy(hapticFeedback = on) } },
             )
         }
+    }
+}
+
+@Composable
+private fun ZincCard(
+    elevated: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = if (elevated) {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer
+            },
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        content()
     }
 }
 
