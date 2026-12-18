@@ -5,8 +5,8 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import java.io.ByteArrayOutputStream
-import kotlin.math.abs
 import kotlin.math.log10
+import kotlin.math.sqrt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +26,7 @@ class PcmAudioRecorder {
     companion object {
         const val SAMPLE_RATE_HZ = 16_000
         const val BYTES_PER_SECOND = SAMPLE_RATE_HZ * 2 // 32,000 B/s
-        private const val CHUNK_BYTES = 3_200 // 100 ms of 16 kHz mono PCM16
+        private const val CHUNK_BYTES = 1_600 // 50 ms of 16 kHz mono PCM16 for snappy voice metering
         private const val MAX_RECORDING_BYTES = BYTES_PER_SECOND * 60 * 15 // 15 minutes cap
     }
 
@@ -129,7 +129,7 @@ class PcmAudioRecorder {
                     }
                     totalBytes += validBytes
                     val duration = (totalBytes * 1000L) / BYTES_PER_SECOND
-                    val db = computePeakDb(copy)
+                    val db = computeRmsDb(copy)
                     durationMillis = duration
                     meteringDb = db
                     onChunk(copy, db, duration)
@@ -192,15 +192,19 @@ class PcmAudioRecorder {
         }
     }
 
-    private fun computePeakDb(pcm16Le: ByteArray): Double {
-        var peak = 0
+    private fun computeRmsDb(pcm16Le: ByteArray): Double {
+        var sumSquares = 0.0
+        var count = 0
         var i = 0
         while (i + 1 < pcm16Le.size) {
             val sample = ((pcm16Le[i].toInt() and 0xFF) or (pcm16Le[i + 1].toInt() shl 8)).toShort()
-            val absSample = abs(sample.toInt())
-            if (absSample > peak) peak = absSample
+            val normalized = sample / 32768.0
+            sumSquares += normalized * normalized
+            count++
             i += 2
         }
-        return if (peak == 0) -160.0 else 20.0 * log10(peak / 32768.0)
+        if (count == 0 || sumSquares <= 0.0) return -160.0
+        val rms = sqrt(sumSquares / count)
+        return 20.0 * log10(rms)
     }
 }

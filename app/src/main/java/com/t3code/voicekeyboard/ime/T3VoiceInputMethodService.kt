@@ -1,8 +1,10 @@
 package com.t3code.voicekeyboard.ime
 
+import android.Manifest
 import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.drawable.Drawable
@@ -57,6 +59,8 @@ class T3VoiceInputMethodService : InputMethodService() {
     private var lastCommittedLength: Int = 0
     private var currentImeAction: Int = EditorInfo.IME_ACTION_NONE
     private var currentTargetPackage: String = ""
+    private var keyboardWasHidden: Boolean = true
+    private var lastMicVisualMode: Int = -1 // 0=idle, 1=recording, 2=processing
 
     // Views
     private var statusText: TextView? = null
@@ -120,6 +124,7 @@ class T3VoiceInputMethodService : InputMethodService() {
 
     override fun onCreateInputView(): View {
         resolveColors()
+        lastMicVisualMode = -1
         val root = buildKeyboardView()
 
         val app = application as T3VoiceApplication
@@ -148,13 +153,27 @@ class T3VoiceInputMethodService : InputMethodService() {
 
         val app = application as T3VoiceApplication
         val settings = app.settingsStore.current()
-        if (settings.autoStartOnKeyboardOpen && !restarting && controller.state.value is VoiceKeyboardState.Idle) {
+        val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        val shouldAutoStart = settings.autoStartOnKeyboardOpen &&
+            (keyboardWasHidden || !restarting) &&
+            settings.activeServer != null &&
+            hasMic &&
+            controller.state.value is VoiceKeyboardState.Idle
+        keyboardWasHidden = false
+        if (shouldAutoStart) {
             controller.startRecording(captureDraftSnapshot())
         }
     }
 
+    override fun onWindowHidden() {
+        super.onWindowHidden()
+        keyboardWasHidden = true
+    }
+
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
+        keyboardWasHidden = true
         handler.removeCallbacks(backspaceRepeat)
         if (controller.state.value is VoiceKeyboardState.Recording) {
             controller.cancelRecordingOrProcessing()
@@ -214,6 +233,8 @@ class T3VoiceInputMethodService : InputMethodService() {
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setBackgroundColor(surfaceBg)
             setPadding(padH, padTop, padH, padBottom)
             layoutParams = ViewGroup.LayoutParams(
@@ -281,16 +302,18 @@ class T3VoiceInputMethodService : InputMethodService() {
 
         // 2. Center Voice Stage (denser centered cluster): [ Enter ]   (( Mic FAB ))   [ Backspace ]
         val stage = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(108),
+                dp(118),
             )
             setPadding(dp(44), 0, dp(44), 0)
         }
 
         val halo = VoiceHaloView(this).apply {
             haloBaseColor = micActiveBg
-            layoutParams = FrameLayout.LayoutParams(dp(106), dp(106), Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(dp(124), dp(124), Gravity.CENTER)
         }
         voiceHaloView = halo
         stage.addView(halo)
@@ -472,11 +495,14 @@ class T3VoiceInputMethodService : InputMethodService() {
         when (state) {
             is VoiceKeyboardState.Idle -> {
                 voiceHaloView?.setIdle()
-                micSpinner?.visibility = View.GONE
-                micButton?.setImageResource(R.drawable.ic_mic)
-                micButton?.setColorFilter(micIdleIcon)
-                micButton?.background = rippleCircle(micIdleBg)
-                micButton?.isEnabled = true
+                if (lastMicVisualMode != 0) {
+                    lastMicVisualMode = 0
+                    micSpinner?.visibility = View.GONE
+                    micButton?.setImageResource(R.drawable.ic_mic)
+                    micButton?.setColorFilter(micIdleIcon)
+                    micButton?.background = rippleCircle(micIdleBg)
+                    micButton?.isEnabled = true
+                }
 
                 statusText?.setTextColor(secondaryText)
                 statusText?.text = when {
@@ -504,11 +530,14 @@ class T3VoiceInputMethodService : InputMethodService() {
 
             is VoiceKeyboardState.Recording -> {
                 voiceHaloView?.pushMeteringDb(state.meteringDb)
-                micSpinner?.visibility = View.GONE
-                micButton?.setImageResource(R.drawable.ic_mic)
-                micButton?.setColorFilter(micActiveIcon)
-                micButton?.background = rippleCircle(micActiveBg)
-                micButton?.isEnabled = true
+                if (lastMicVisualMode != 1) {
+                    lastMicVisualMode = 1
+                    micSpinner?.visibility = View.GONE
+                    micButton?.setImageResource(R.drawable.ic_mic)
+                    micButton?.setColorFilter(micActiveIcon)
+                    micButton?.background = rippleCircle(micActiveBg)
+                    micButton?.isEnabled = true
+                }
 
                 val sec = state.durationMs / 1000L
                 val timer = String.format("%d:%02d", sec / 60, sec % 60)
@@ -524,10 +553,13 @@ class T3VoiceInputMethodService : InputMethodService() {
 
             is VoiceKeyboardState.Processing -> {
                 voiceHaloView?.setProcessing()
-                micButton?.setImageDrawable(null)
-                micButton?.background = rippleCircle(micIdleBg)
-                micButton?.isEnabled = false
-                micSpinner?.visibility = View.VISIBLE
+                if (lastMicVisualMode != 2) {
+                    lastMicVisualMode = 2
+                    micButton?.setImageDrawable(null)
+                    micButton?.background = rippleCircle(micIdleBg)
+                    micButton?.isEnabled = false
+                    micSpinner?.visibility = View.VISIBLE
+                }
 
                 statusText?.setTextColor(primaryText)
                 statusText?.text = if (state.partialPreview.isNotBlank()) {
@@ -544,11 +576,14 @@ class T3VoiceInputMethodService : InputMethodService() {
 
             is VoiceKeyboardState.Error -> {
                 voiceHaloView?.setIdle()
-                micSpinner?.visibility = View.GONE
-                micButton?.setImageResource(R.drawable.ic_mic)
-                micButton?.setColorFilter(micIdleIcon)
-                micButton?.background = rippleCircle(micIdleBg)
-                micButton?.isEnabled = true
+                if (lastMicVisualMode != 0) {
+                    lastMicVisualMode = 0
+                    micSpinner?.visibility = View.GONE
+                    micButton?.setImageResource(R.drawable.ic_mic)
+                    micButton?.setColorFilter(micIdleIcon)
+                    micButton?.background = rippleCircle(micIdleBg)
+                    micButton?.isEnabled = true
+                }
 
                 statusText?.setTextColor(errorColor)
                 statusText?.text = state.message

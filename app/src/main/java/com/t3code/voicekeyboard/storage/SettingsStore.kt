@@ -53,6 +53,7 @@ enum class VoiceBackendEngine {
 
 @Serializable
 data class AppSettings(
+    val settingsVersion: Int = CURRENT_SETTINGS_VERSION,
     val servers: List<ServerProfile> = emptyList(),
     val activeServerId: String? = null,
     val engine: VoiceBackendEngine = VoiceBackendEngine.SERVER_LOCAL,
@@ -71,10 +72,13 @@ data class AppSettings(
     val lowercaseSentenceStarts: Boolean = false,
     val customWords: List<SpeechCustomWordEntry> = emptyList(),
     val autoSpaceBeforeDictation: Boolean = true,
-    val autoStartOnKeyboardOpen: Boolean = false,
+    val autoStartOnKeyboardOpen: Boolean = true,
     val autoSwitchBackAfterDictation: Boolean = false,
     val hapticFeedback: Boolean = true,
 ) {
+    companion object {
+        const val CURRENT_SETTINGS_VERSION = 2
+    }
     val activeServer: ServerProfile?
         get() = servers.firstOrNull { it.id == activeServerId } ?: servers.firstOrNull()
 
@@ -187,9 +191,19 @@ class SettingsStore(context: Context) {
 
     private fun loadSettings(): AppSettings {
         val raw = readEncryptedString(KEY_SETTINGS_JSON) ?: return AppSettings()
-        return runCatching {
+        val decoded = runCatching {
             T3Json.instance.decodeFromString(AppSettings.serializer(), raw)
         }.getOrDefault(AppSettings())
+        // Migrate v1 configs (where settingsVersion was absent and autoStart defaulted to false)
+        if (!raw.contains("\"settingsVersion\"") || decoded.settingsVersion < AppSettings.CURRENT_SETTINGS_VERSION) {
+            val migrated = decoded.copy(
+                settingsVersion = AppSettings.CURRENT_SETTINGS_VERSION,
+                autoStartOnKeyboardOpen = true,
+            )
+            saveSettings(migrated)
+            return migrated
+        }
+        return decoded
     }
 
     private fun saveSettings(settings: AppSettings) {
