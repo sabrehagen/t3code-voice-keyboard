@@ -279,17 +279,18 @@ class T3VoiceInputMethodService : InputMethodService() {
         topStrip.addView(settingsBtn, LinearLayout.LayoutParams(dp(38), dp(38)))
         container.addView(topStrip)
 
-        // 2. Center Voice Stage: [ Backspace ]   (( Mic FAB ))   [ Enter / Send ]
+        // 2. Center Voice Stage (denser centered cluster): [ Enter ]   (( Mic FAB ))   [ Backspace ]
         val stage = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(120),
+                dp(108),
             )
+            setPadding(dp(44), 0, dp(44), 0)
         }
 
         val halo = VoiceHaloView(this).apply {
             haloBaseColor = micActiveBg
-            layoutParams = FrameLayout.LayoutParams(dp(116), dp(116), Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(dp(106), dp(106), Gravity.CENTER)
         }
         voiceHaloView = halo
         stage.addView(halo)
@@ -301,8 +302,8 @@ class T3VoiceInputMethodService : InputMethodService() {
             background = rippleCircle(micIdleBg)
             contentDescription = "Dictate"
             elevation = dp(2).toFloat()
-            setPadding(dp(18), dp(18), dp(18), dp(18))
-            layoutParams = FrameLayout.LayoutParams(dp(68), dp(68), Gravity.CENTER)
+            setPadding(dp(17), dp(17), dp(17), dp(17))
+            layoutParams = FrameLayout.LayoutParams(dp(66), dp(66), Gravity.CENTER)
             setOnTouchListener { view, event -> handleMicTouch(view, event) }
         }
         micButton = micBtn
@@ -317,7 +318,24 @@ class T3VoiceInputMethodService : InputMethodService() {
         micSpinner = spinner
         stage.addView(spinner)
 
-        // Backspace on left of mic (cleanly away from bottom-right corner)
+        // Enter / Send on left of mic
+        val enterBtn = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_return)
+            setColorFilter(primaryText)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            background = rippleCircle(sideKeyBg)
+            contentDescription = "Enter"
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER_VERTICAL or Gravity.START)
+            setOnClickListener {
+                haptic(it)
+                performEnterAction()
+            }
+        }
+        enterButton = enterBtn
+        stage.addView(enterBtn)
+
+        // Backspace on right of mic (natural right-thumb reach, elevated clear of bottom-right corner)
         val backspaceBtn = ImageButton(this).apply {
             setImageResource(R.drawable.ic_backspace)
             setColorFilter(primaryText)
@@ -325,9 +343,7 @@ class T3VoiceInputMethodService : InputMethodService() {
             background = rippleCircle(sideKeyBg)
             contentDescription = "Backspace"
             setPadding(dp(12), dp(12), dp(12), dp(12))
-            layoutParams = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER_VERTICAL or Gravity.START).apply {
-                marginStart = dp(20)
-            }
+            layoutParams = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER_VERTICAL or Gravity.END)
             setOnTouchListener { v, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
@@ -347,51 +363,20 @@ class T3VoiceInputMethodService : InputMethodService() {
         }
         stage.addView(backspaceBtn)
 
-        // Enter / Send on right of mic (elevated in center stage, never blocked by bottom-right system globe)
-        val enterBtn = ImageButton(this).apply {
-            setImageResource(R.drawable.ic_return)
-            setColorFilter(primaryText)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            background = rippleCircle(sideKeyBg)
-            contentDescription = "Enter"
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            layoutParams = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER_VERTICAL or Gravity.END).apply {
-                marginEnd = dp(20)
-            }
-            setOnClickListener {
-                haptic(it)
-                performEnterAction()
-            }
-        }
-        enterButton = enterBtn
-        stage.addView(enterBtn)
-
         container.addView(stage)
 
-        // 3. Clean Bottom Punctuation & Space Strip: [ , ] [ space ] [ . ]
+        // 3. Compact Centered Bottom Strip: [ space ] [ , ] [ . ] with generous symmetric side padding
         val bottomRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(44),
+                dp(42),
             ).apply {
                 topMargin = dp(4)
             }
-            // Extra right breathing room so bottom-right floating globe never crowds "."
-            setPadding(dp(4), 0, dp(36), 0)
+            setPadding(dp(56), 0, dp(56), 0)
         }
-
-        val commaKey = makeNativeKey(",") {
-            haptic(it)
-            commitLiteral(", ")
-        }
-        bottomRow.addView(
-            commaKey,
-            LinearLayout.LayoutParams(dp(44), LinearLayout.LayoutParams.MATCH_PARENT).apply {
-                marginEnd = dp(8)
-            },
-        )
 
         val spaceKey = makeNativeKey("space", isSpace = true) {
             haptic(it)
@@ -404,13 +389,24 @@ class T3VoiceInputMethodService : InputMethodService() {
             },
         )
 
+        val commaKey = makeNativeKey(",") {
+            haptic(it)
+            commitLiteral(", ")
+        }
+        bottomRow.addView(
+            commaKey,
+            LinearLayout.LayoutParams(dp(42), LinearLayout.LayoutParams.MATCH_PARENT).apply {
+                marginEnd = dp(8)
+            },
+        )
+
         val periodKey = makeNativeKey(".") {
             haptic(it)
             commitLiteral(". ")
         }
         bottomRow.addView(
             periodKey,
-            LinearLayout.LayoutParams(dp(44), LinearLayout.LayoutParams.MATCH_PARENT),
+            LinearLayout.LayoutParams(dp(42), LinearLayout.LayoutParams.MATCH_PARENT),
         )
 
         container.addView(bottomRow)
