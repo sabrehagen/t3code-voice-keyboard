@@ -574,6 +574,7 @@ class T3VoiceClient(
             parsed?.reason == "speech_unavailable" -> "Voice transcription is not available on this T3Code server."
             parsed?.reason == "speech_busy" -> "The server's speech model is busy downloading or switching. Try again shortly."
             parsed?.reason == "invalid_audio" -> "The recording was too short or invalid."
+            parsed?.reason == "invalid_command" -> "No speech model is installed or active on the T3Code server. Select one in T3Code Settings → Voice."
             parsed?.provider != null && parsed.reason != null -> formatCloudSpeechError(parsed.provider, parsed.reason)
             !parsed?.detail.isNullOrBlank() -> parsed!!.detail!!
             !parsed?.message.isNullOrBlank() -> parsed!!.message!!

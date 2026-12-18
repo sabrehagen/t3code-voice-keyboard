@@ -1,10 +1,13 @@
 package com.t3code.voicekeyboard.ime
 
+import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -24,6 +27,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.t3code.voicekeyboard.R
 import com.t3code.voicekeyboard.T3VoiceApplication
 import com.t3code.voicekeyboard.ui.MainActivity
@@ -177,14 +182,23 @@ class T3VoiceInputMethodService : InputMethodService() {
     }
 
     private fun buildKeyboardView(): LinearLayout {
+        val basePadH = dp(12)
+        val basePadTop = dp(10)
+        val basePadBottom = dp(14)
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(surfaceBg)
-            setPadding(dp(12), dp(10), dp(12), dp(12))
+            setPadding(basePadH, basePadTop, basePadH, basePadBottom)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
+        }
+        // Keep keyboard controls clear of Android's bottom navigation bar and IME switcher area
+        ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
+            val navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            view.setPadding(basePadH, basePadTop, basePadH, basePadBottom + navBottom)
+            insets
         }
 
         // 1. Header bar: Server status pill + Pipeline badge + Settings icon
@@ -248,10 +262,14 @@ class T3VoiceInputMethodService : InputMethodService() {
             ).apply { marginEnd = dp(6) },
         )
 
-        val settingsBtn = makeIconKey(R.drawable.ic_settings, "Settings", dp(34)) {
+        val settingsBtn = makeIconKey(R.drawable.ic_settings, "Settings", dp(40)) {
+            haptic(it)
             openCompanionSettings()
         }
-        headerRow.addView(settingsBtn)
+        headerRow.addView(
+            settingsBtn,
+            LinearLayout.LayoutParams(dp(40), dp(40)),
+        )
         container.addView(headerRow)
 
         // 2. Status / Live Transcript Preview Row
@@ -373,7 +391,10 @@ class T3VoiceInputMethodService : InputMethodService() {
         )
         container.addView(heroRow)
 
-        // 5. Bottom Utility Key Row: Globe | , | Space | . | Backspace | Return
+        // 5. Bottom Utility Key Row:
+        //    - No redundant bottom-left globe icon (Android already renders the system IME switcher)
+        //    - Enter & Backspace positioned on the left, with right-side clearance so Android's
+        //      bottom-right floating globe overlay never obstructs Enter or Delete!
         val keyRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -381,36 +402,18 @@ class T3VoiceInputMethodService : InputMethodService() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(46),
             )
+            setPadding(0, 0, dp(48), 0)
         }
 
-        val globeBtn = makeIconKey(R.drawable.ic_globe, "Switch keyboard", dp(44)) {
+        val enterBtn = makeIconKey(R.drawable.ic_return, "Enter", dp(44)) {
             haptic(it)
-            switchToPreviousKeyboard()
+            performEnterAction()
         }.apply {
-            setOnLongClickListener {
-                showKeyboardPicker()
-                true
-            }
+            background = roundedDrawable(accentColor, dp(10).toFloat())
+            setColorFilter(0xFFFFFFFF.toInt())
         }
-        keyRow.addView(globeBtn, keyParams(weight = 0f, widthDp = 46, endMarginDp = 6))
-
-        val commaBtn = makeTextKey(",") {
-            haptic(it)
-            commitLiteral(", ")
-        }
-        keyRow.addView(commaBtn, keyParams(weight = 0f, widthDp = 40, endMarginDp = 6))
-
-        val spaceBtn = makeTextKey("space") {
-            haptic(it)
-            commitLiteral(" ")
-        }
-        keyRow.addView(spaceBtn, keyParams(weight = 1f, widthDp = 0, endMarginDp = 6))
-
-        val periodBtn = makeTextKey(".") {
-            haptic(it)
-            commitLiteral(". ")
-        }
-        keyRow.addView(periodBtn, keyParams(weight = 0f, widthDp = 40, endMarginDp = 6))
+        enterKeyButton = enterBtn
+        keyRow.addView(enterBtn, keyParams(weight = 0f, widthDp = 52, endMarginDp = 6))
 
         val backspaceBtn = makeIconKey(R.drawable.ic_backspace, "Backspace", dp(44)) { }.apply {
             setOnTouchListener { v, event ->
@@ -434,15 +437,23 @@ class T3VoiceInputMethodService : InputMethodService() {
         }
         keyRow.addView(backspaceBtn, keyParams(weight = 0f, widthDp = 50, endMarginDp = 6))
 
-        val enterBtn = makeIconKey(R.drawable.ic_return, "Enter", dp(44)) {
+        val commaBtn = makeTextKey(",") {
             haptic(it)
-            performEnterAction()
-        }.apply {
-            background = roundedDrawable(accentColor, dp(10).toFloat())
-            setColorFilter(0xFFFFFFFF.toInt())
+            commitLiteral(", ")
         }
-        enterKeyButton = enterBtn
-        keyRow.addView(enterBtn, keyParams(weight = 0f, widthDp = 52, endMarginDp = 0))
+        keyRow.addView(commaBtn, keyParams(weight = 0f, widthDp = 40, endMarginDp = 6))
+
+        val spaceBtn = makeTextKey("space") {
+            haptic(it)
+            commitLiteral(" ")
+        }
+        keyRow.addView(spaceBtn, keyParams(weight = 1f, widthDp = 0, endMarginDp = 6))
+
+        val periodBtn = makeTextKey(".") {
+            haptic(it)
+            commitLiteral(". ")
+        }
+        keyRow.addView(periodBtn, keyParams(weight = 0f, widthDp = 40, endMarginDp = 0))
 
         container.addView(keyRow)
         return container
@@ -768,10 +779,41 @@ class T3VoiceInputMethodService : InputMethodService() {
 
     private fun openCompanionSettings(requestMic: Boolean = false) {
         val intent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
             if (requestMic) putExtra(MainActivity.EXTRA_REQUEST_MIC, true)
         }
-        startActivity(intent)
+
+        // Android 14+ restricts direct Service.startActivity(); use PendingIntent with
+        // explicit background-activity-start opt-in so tapping the cog works reliably on all ROMs.
+        val launched = runCatching {
+            val pi = PendingIntent.getActivity(
+                this,
+                if (requestMic) 1002 else 1001,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val options = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
+                    )
+                pi.send(this, 0, null, null, null, null, options.toBundle())
+            } else {
+                pi.send()
+            }
+            true
+        }.getOrDefault(false)
+
+        if (!launched) {
+            runCatching { startActivity(intent) }
+        }
+        requestHideSelf(0)
     }
 
     private fun haptic(view: View) {
