@@ -101,7 +101,8 @@ jobs:
             -PversionName="${{ steps.version.outputs.version_name }}" \
             -PversionCode="${{ steps.version.outputs.version_code }}"
 
-      - name: Build debug APK (always directly sideloadable)
+      - name: Build debug APK (fallback when signing secrets are absent)
+        if: steps.signing.outputs.signed != 'true'
         run: |
           ./gradlew --no-daemon assembleDebug \
             -PversionName="${{ steps.version.outputs.version_name }}" \
@@ -123,10 +124,10 @@ jobs:
           if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
             cp app/build/outputs/apk/release/app-release.apk \
               "$OUT_DIR/t3-voice-keyboard-${TAG}-release.apk"
+          else
+            cp app/build/outputs/apk/debug/app-debug.apk \
+              "$OUT_DIR/t3-voice-keyboard-${TAG}-debug.apk"
           fi
-
-          cp app/build/outputs/apk/debug/app-debug.apk \
-            "$OUT_DIR/t3-voice-keyboard-${TAG}-debug.apk"
 
           tar -czf "$OUT_DIR/t3-voice-hook-bridge-${TAG}.tar.gz" hook-bridge
 
