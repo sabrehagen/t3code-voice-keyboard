@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">T3 Voice Keyboard</string>
+    <string name="ime_name">T3 Voice Keyboard</string>
+    <string name="ime_subtype_label">Voice (T3 Code)</string>
+</resources>

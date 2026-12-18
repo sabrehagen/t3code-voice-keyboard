@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle accent ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="2.5"
+        android:strokeAlpha="0.35"
+        android:pathData="M54,24 A30,30 0 1,0 54,84 A30,30 0 1,0 54,24 Z" />
+    <!-- Microphone capsule -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M54,32 C50.13,32 47,35.13 47,39 L47,54 C47,57.87 50.13,61 54,61 C57.87,61 61,57.87 61,54 L61,39 C61,35.13 57.87,32 54,32 Z" />
+    <!-- Microphone cradle & stand -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:pathData="M41,53 C41,60.18 46.82,66 54,66 C61.18,66 67,60.18 67,53 M54,66 L54,74 M47,74 L61,74" />
+</vector>

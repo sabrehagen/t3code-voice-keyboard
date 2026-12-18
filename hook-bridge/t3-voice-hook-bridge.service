@@ -1,0 +1,18 @@
+[Unit]
+Description=T3 Voice Keyboard Post-Processing Hook Bridge
+After=network-online.target
+
+[Service]
+Type=simple
+# Bind to your Tailscale IP or 0.0.0.0 so your Android phone can reach it.
+# Set a strong random token and paste the same token into the Android app's External Hook settings.
+Environment=T3_HOOK_BRIDGE_HOST=0.0.0.0
+Environment=T3_HOOK_BRIDGE_PORT=3884
+Environment=T3_HOOK_BRIDGE_TOKEN=change-me-to-a-random-token
+ExecStart=/usr/bin/python3 %h/repositories/sabrehagen/t3code-voice-keyboard/hook-bridge/t3-voice-hook-bridge.py \
+    --hook %h/.local/share/com.pais.handy/hooks/transcription
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
